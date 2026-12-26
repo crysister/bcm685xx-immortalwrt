@@ -5,7 +5,7 @@ ARCH:=aarch64
 BOARD:=bcmbca
 BOARDNAME:=Broadcom BCMBCA (ARM64)
 SUBTARGETS:=generic
-FEATURES:=fpu nand ramdisk squashfs
+FEATURES:=fpu nand ramdisk squashfs usb gpio
 CPU_TYPE:=cortex-a53
 
 KERNEL_PATCHVER:=6.18

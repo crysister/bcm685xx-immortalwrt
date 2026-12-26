@@ -1,7 +1,9 @@
 From: TEWA-1108V Pure-Source Porting Team
 Subject: [PATCH] net: ethernet: broadcom: wire up pure-source BCM6856 XRDP driver
 
-Wire drivers/net/ethernet/broadcom/bcm6856_xrdp/ into Kconfig and Makefile.
+Wire drivers/net/ethernet/broadcom/bcm6856_xrdp/ into Kconfig and Makefile,
+and teach xhci-plat about the Broadcom BCMBCA xHCI compatible string
+("brcm,bcmbca-xhci") used by the BCM6856/BCM68560 device trees.
 
 --- a/drivers/net/ethernet/broadcom/Kconfig
 +++ b/drivers/net/ethernet/broadcom/Kconfig
@@ -19,3 +21,15 @@ Wire drivers/net/ethernet/broadcom/bcm6856_xrdp/ into Kconfig and Makefile.
  obj-$(CONFIG_BCMASP) += asp2/
  obj-$(CONFIG_BNGE) += bnge/
 +obj-$(CONFIG_BCM6856_XRDP) += bcm6856_xrdp/
+--- a/drivers/usb/host/xhci-plat.c
++++ b/drivers/usb/host/xhci-plat.c
+@@ -147,6 +147,9 @@ static const struct of_device_id usb_xhci_of_match[] = {
+ 	}, {
+ 		.compatible = "brcm,bcm7445-xhci",
+ 		.data = &xhci_plat_brcm,
++	}, {
++		.compatible = "brcm,bcmbca-xhci",
++		.data = &xhci_plat_brcm,
+ 	},
+ 	{},
+ };

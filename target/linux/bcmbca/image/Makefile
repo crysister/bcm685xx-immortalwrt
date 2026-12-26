@@ -30,4 +30,14 @@ define Device/tianyi_tewa_1108v
 endef
 TARGET_DEVICES += tianyi_tewa_1108v
 
+define Device/fiberhome_hg5382a3
+  DEVICE_VENDOR := FiberHome
+  DEVICE_MODEL := HG5382A3
+  DEVICE_VARIANT := 2.5G
+  SUPPORTED_DEVICES := fiberhome,hg5382a3 fh,hg5382a3
+  DEVICE_DTS := bcm6856-fiberhome-hg5382a3
+  DEVICE_PACKAGES := kmod-i2c-core i2c-tools ethtool
+endef
+TARGET_DEVICES += fiberhome_hg5382a3
+
 $(eval $(call BuildImage))

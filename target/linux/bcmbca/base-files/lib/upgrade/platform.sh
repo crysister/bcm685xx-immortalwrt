@@ -10,7 +10,9 @@ platform_check_image() {
 
 	case "$board" in
 	tianyi,tewa-1108v|\
-	ty,tewa-1108v)
+	ty,tewa-1108v|\
+	fiberhome,hg5382a3|\
+	fh,hg5382a3)
 		fit_check_image "$1"
 		;;
 	*)
@@ -25,7 +27,9 @@ platform_do_upgrade() {
 
 	case "$board" in
 	tianyi,tewa-1108v|\
-	ty,tewa-1108v)
+	ty,tewa-1108v|\
+	fiberhome,hg5382a3|\
+	fh,hg5382a3)
 		fit_do_upgrade "$1"
 		;;
 	*)

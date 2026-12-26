@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/*
+ * FiberHome HG5382A3 (Broadcom BCM68560_B1 / BCM6856 family) Device Tree
+ *
+ * Hardware verified against the live device (192.168.1.1):
+ *   /sys/firmware/fdt (OEM DTB, model "968560REF"), /proc/mtd, /proc/cmdline,
+ *   /proc/driver/fh_bsp_gpio_list, /sys/kernel/debug/gpio/pinctrl, dmesg,
+ *   and the NAND dump in HG5382A3_backup_2026-12-24.
+ *
+ * Highlights:
+ *   - 2x Cortex-A53 (Brahma-B53), PSCI v1.1 (TF-A BL31 at 0x0..0x100000)
+ *   - 512 MiB DDR3, 40 MiB OEM CMA pool at 0x1d800000..0x20000000
+ *   - 256 MiB SLC NAND, Spansion S34ML02G3 (2K page, 128 KiB erase, BCH-4)
+ *   - 4x RJ45 (OEM logical labels lan0..lan3, same as TEWA-1108V):
+ *       lan0/eth0 = 2.5G Realtek RTL8221B-VB-CG (PHY ID 0x001cc849, C45)
+ *                   UNIMAC5 -> SGMIIPLUS2 SerDes (MDIO6) -> PHY MDIO7, reset GPIO13
+ *       lan1/eth1 = 1G internal QEGPHY @ MDIO3 (UNIMAC2 / port 2)
+ *       lan2/eth2 = 1G internal QEGPHY @ MDIO2 (UNIMAC1 / port 1)
+ *       lan3/eth3 = 1G internal QEGPHY @ MDIO1 (UNIMAC0 / port 0)
+ *   - FTTH PON WAN: WAN_TOP @ 0x82db2000, IN_RX_LOS = GPIO8, OUT_GPON_POWER = GPIO9,
+ *     I2C0 BOSA @0x50/0x51 (OEM i2c_debug chipid = 0x2e -> UX3361 on this unit;
+ *     bcm6856-pon handles both GN28L97B and UX3361 (0x780 native image from
+ *     the fiberhomebdbob "table.ux3361" blob, selected via bob_chiptype))
+ *   - No Wi-Fi, no voice (label "无WiFi无语音"; /fhdata/FH_NO_VOICE_CHIP present,
+ *     fh_bsp_gpio_list has no SLIC reset/SPI CS pins) -> HSSPI CS7 voice node disabled
+ *   - BCM BCA LED controller @0xff800800, register-compatible with mainline
+ *     leds-bcm63138 (see OEM "brcm,bca-leds-ctrl" reg-names/offsets)
+ *   - Reset button: GPIO82 (gpio2 18), active low
+ *
+ * MTD layout from kernel cmdline:
+ *   brcmnand.0: 2M(loader) + 164M(image)@0x200000 + 87M(ipg)@0xa600000
+ *               + 2M(factory)@0xfd00000
+ *   "image" carries OEM UBI volumes metadata1/2, bootfs1/2, rootfs1/2,
+ *   felix1/2 (vol ids 1..8); "ipg" carries UBI Apps/data (vol ids 0/1).
+ *   "factory" is a 2 MiB raw JFFS2 partition carrying /fhdata/factory_conf
+ *   (brmac 9C:A6:D8:E2:2F:90, serial FHTTC1D818FA ...).
+ *
+ * For this tree's ImmortalWrt/U-Boot layout the firmware FIT rootfs lives in
+ * the custom UBI volume "owrt" (vol id 24) and identity/calibration data in the
+ * UBI "factory" volume, as on the TEWA-1108V.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/phy/phy.h>
+#include "broadcom/bcmbca/bcm6856.dtsi"
+
+/ {
+	model = "FiberHome HG5382A3";
+	compatible = "fiberhome,hg5382a3", "brcm,bcm96856", "brcm,bcm6856", "brcm,bcmbca";
+
+	aliases {
+		serial0 = &uart0;
+		led-boot = &led_power;
+		led-failsafe = &led_los;
+		led-running = &led_power;
+		led-upgrade = &led_pon;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		rootdisk = <&ubi_rootdisk>;
+		/*
+		 * Stock cmdline used ubi.block=0,4 (rootfs1); ImmortalWrt uses
+		 * the custom UBI volume "owrt" on the same "image" partition.
+		 */
+		bootargs = "earlycon=bcm63xx_uart,mmio,0xff800640,115200n8 console=ttyS0,115200n8 ubi.mtd=image ubi.block=0,owrt rootwait";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* TF-A BL31 (0x0..0x100000), as in OEM DTB /memreserve */
+		atf@0 {
+			reg = <0x0 0x0 0x0 0x100000>;
+			no-map;
+		};
+
+		/* 32 MiB naturally aligned FPM DDR packet pool for XRDP */
+		rdp_fpm: fpm {
+			size = <0x0 0x02000000>;
+			alignment = <0x0 0x02000000>;
+			alloc-ranges = <0x0 0x04000000 0x0 0x18000000>;
+			no-map;
+		};
+	};
+
+	/*
+	 * OEM software LEDs (BRCM board driver "fhdrv_kdrv_board"):
+	 *   POWER = GPIO51 (active low, on at boot)
+	 *   USB2  = GPIO55 (active low)
+	 * These two are plain GPIO outputs (pins 51/55 are not muxed to the
+	 * LED controller).  The remaining LEDs are driven by the BCA LED
+	 * controller (see &leds below).
+	 */
+	leds-gpio {
+		compatible = "gpio-leds";
+
+		led_power: power {
+			label = "green:power";
+			gpios = <&gpio1 19 GPIO_ACTIVE_LOW>; /* GPIO 51 */
+			default-state = "on";
+		};
+
+		led_usb2: usb2 {
+			label = "green:usb2";
+			gpios = <&gpio1 23 GPIO_ACTIVE_LOW>; /* GPIO 55 */
+		};
+	};
+
+	gpio-keys-polled {
+		compatible = "gpio-keys-polled";
+		poll-interval = <100>;
+
+		reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio2 18 GPIO_ACTIVE_LOW>; /* GPIO 82 */
+		};
+	};
+
+	xrdp_enet: ethernet@82d00000 {
+		compatible = "brcm,bcm6856-xrdp-enet";
+		reg = <0x0 0x82d00000 0x0 0x100000>,  /* xrdp: RNR/BBH_RX/SBPM/UNIMAC/QEGPHY/SGMII */
+		      <0x0 0x82c00000 0x0 0x080000>,  /* bbh: host TX header & RX ring */
+		      <0x0 0x82600000 0x0 0x200000>,  /* sbpm-buf: 2 MiB PSRAM (Normal-NC/WC) */
+		      <0x0 0xffb20100 0x0 0x000020>,  /* bpcm: PMC/BPCM master */
+		      <0x0 0xff800500 0x0 0x000060>,  /* gpio: GPIO/pinmux controller */
+		      <0x0 0xff802060 0x0 0x000010>,  /* mdio5: CMD/CFG */
+		      <0x0 0xff85a068 0x0 0x000004>;  /* mdio5-aux: MdioMasterSelect */
+		reg-names = "xrdp", "bbh", "sbpm-buf", "bpcm", "gpio",
+			    "mdio5", "mdio5-aux";
+		/*
+		 * Board pinmux (func numbers from OEM pinctrl):
+		 *   gpio-pins    -> function 4 (GPIO):
+		 *    4 TX_FAULT, 8 RX_LOS, 9 GPON_POWER, 13 PHY reset,
+		 *    51 POWER LED, 55 USB2 LED, 82 reset button
+		 *   per-led-pins -> function 2 (parallel LED crossbar):
+		 *    48 LAN4, 49 USB, 50 LAN3, 52 LAN2, 53 VOIP,
+		 *    54 (port3, unused), 56 LOS, 57 PON, 59 WAN
+		 * I2C0 (19/20, func1) and MDIO5 (60/61, func3) are set by the
+		 * driver unconditionally; PON LBE (22, func1) and rogue (10,
+		 * func2) are set by the bcm6856-pon driver from DT.
+		 */
+		brcm,gpio-pins = <4 8 9 13 51 55 82>;
+		brcm,per-led-pins = <48 49 50 52 53 54 56 57 59>;
+		memory-region = <&rdp_fpm>;
+		interrupts = <GIC_SPI 128 IRQ_TYPE_LEVEL_HIGH>;
+		status = "okay";
+
+		mdio {
+			compatible = "brcm,bcm6856-mdio5";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			/*
+			 * Live MdioMasterSelect (0xff85a068) = 0: master 0
+			 * serves internal EGPHY 1..3, SGMIIPLUS2 (6) and the
+			 * external 2.5G PHY at addr 7.
+			 */
+			brcm,external-phy-mask = <0x00>;
+
+			/* Internal QEGPHY: LAN4 (port 0 / UNIMAC0) */
+			phy_egphy1: ethernet-phy@1 {
+				reg = <1>;
+			};
+
+			/* Internal QEGPHY: LAN3 (port 1 / UNIMAC1) */
+			phy_egphy2: ethernet-phy@2 {
+				reg = <2>;
+			};
+
+			/* Internal QEGPHY: LAN2 (port 2 / UNIMAC2) */
+			phy_egphy3: ethernet-phy@3 {
+				reg = <3>;
+			};
+
+			/*
+			 * addr 6 is reserved internally for the SGMIIPLUS2
+			 * SerDes (UNIMAC5 <-> 2.5G PHY).
+			 */
+
+			/*
+			 * LAN1 2.5G PHY: Realtek RTL8221B-VB-CG (PHY ID
+			 * 0x001cc849).  It is a Clause-45 device and is
+			 * reset by GPIO 13 (OEM ext_serdes phy-reset,
+			 * active low; live /sys/kernel/debug/gpio shows
+			 * "gpio-13 (PHY reset) out hi").
+			 */
+			phy_rtl8221: ethernet-phy@7 {
+				compatible = "ethernet-phy-ieee802.3-c45";
+				reg = <7>;
+				reset-gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
+				reset-assert-us = <100000>;
+				reset-deassert-us = <50000>;
+			};
+		};
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/*
+			 * eth0 = LAN1 2.5G: UNIMAC5 -> SGMIIPLUS2 (2500BASE-X)
+			 * -> RTL8221B-VB-CG.  "2500base-x" selects the PHY's
+			 * 2500BASE-X SerDes option (RATE_MATCH_PAUSE), matching
+			 * bcm6856_sgmii_set_speed(2500) on the internal SerDes.
+			 */
+			port@5 {
+				reg = <5>;
+				label = "eth0";
+				phy-handle = <&phy_rtl8221>;
+				phy-mode = "2500base-x";
+				nvmem-cells = <&base_mac 0>;
+				nvmem-cell-names = "mac-address";
+			};
+
+			/* eth1 = LAN2: UNIMAC2 -> internal QEGPHY @ MDIO3 */
+			port@2 {
+				reg = <2>;
+				label = "eth1";
+				phy-handle = <&phy_egphy3>;
+				phy-mode = "gmii";
+				nvmem-cells = <&base_mac 1>;
+				nvmem-cell-names = "mac-address";
+			};
+
+			/* eth2 = LAN3: UNIMAC1 -> internal QEGPHY @ MDIO2 */
+			port@1 {
+				reg = <1>;
+				label = "eth2";
+				phy-handle = <&phy_egphy2>;
+				phy-mode = "gmii";
+				nvmem-cells = <&base_mac 2>;
+				nvmem-cell-names = "mac-address";
+			};
+
+			/* eth3 = LAN4: UNIMAC0 -> internal QEGPHY @ MDIO1 */
+			port@0 {
+				reg = <0>;
+				label = "eth3";
+				phy-handle = <&phy_egphy1>;
+				phy-mode = "gmii";
+				nvmem-cells = <&base_mac 3>;
+				nvmem-cell-names = "mac-address";
+			};
+		};
+	};
+
+	/*
+	 * USB subsystem, values copied from the live HG5382A3 OEM DTB:
+	 *   usb_ctrl  @ 0x8000c200 : BCA USB ctrl block (VBUS/OC/PHY power)
+	 *   usb0_xhci @ 0x8000d000 : xHCI   GIC_SPI 121, USB3 + USB2 companion,
+	 *                            compatible "brcm,bcmbca-xhci"
+	 *   usb0_ehci @ 0x8000c300 : EHCI   GIC_SPI 125
+	 *   usb1_ehci @ 0x8000c500 : EHCI   GIC_SPI 123
+	 *   usb0_ohci @ 0x8000c400 : OHCI   GIC_SPI 124
+	 *   usb1_ohci @ 0x8000c600 : OHCI   GIC_SPI 122
+	 *
+	 * The Broadcom STB USB PHY driver (brcm,bcm4908-usb-phy) binds the
+	 * 0xc200 ctrl block; it must be present so EHCI/OHCI/xHCI can resolve
+	 * their "phys" phandles.  xHCI keeps the OEM compatible
+	 * "brcm,bcmbca-xhci" (mapped in patches-6.18/700).
+	 *
+	 * OEM also muxes GPIO 76/77 (usb0_pwr) and 78/79 (usb1_pwr) to
+	 * function 1 via its pinctrl driver; mainline has no BCMBCA pinctrl
+	 * driver, so that pinmux is left to the bootloader, which already
+	 * programs it (stock TPL/U-Boot).
+	 */
+	usb_phy: usb-phy@8000c200 {
+		compatible = "brcm,bcm4908-usb-phy";
+		reg = <0x0 0x8000c200 0x0 0x100>;
+		reg-names = "ctrl";
+		#phy-cells = <1>;
+		dr_mode = "host";
+		brcm,has-xhci;
+		brcm,has-eohci;
+		status = "okay";
+	};
+
+	usb0_xhci: usb@8000d000 {
+		compatible = "brcm,bcmbca-xhci";
+		reg = <0x0 0x8000d000 0x0 0x1000>;
+		reg-names = "usb-xhci";
+		interrupts = <GIC_SPI 121 IRQ_TYPE_LEVEL_HIGH>;
+		phys = <&usb_phy PHY_TYPE_USB3>;
+		phy-names = "usb3-phy";
+		usb3-lpm-capable;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		port@1 {
+			reg = <1>;
+			#trigger-source-cells = <0>;
+		};
+	};
+
+	usb0_ehci: usb@8000c300 {
+		compatible = "generic-ehci";
+		reg = <0x0 0x8000c300 0x0 0x100>;
+		interrupts = <GIC_SPI 125 IRQ_TYPE_LEVEL_HIGH>;
+		phys = <&usb_phy PHY_TYPE_USB2>;
+		phy-names = "usb";
+		status = "okay";
+	};
+
+	usb1_ehci: usb@8000c500 {
+		compatible = "generic-ehci";
+		reg = <0x0 0x8000c500 0x0 0x100>;
+		interrupts = <GIC_SPI 123 IRQ_TYPE_LEVEL_HIGH>;
+		phys = <&usb_phy PHY_TYPE_USB2>;
+		phy-names = "usb";
+		status = "okay";
+	};
+
+	usb0_ohci: usb@8000c400 {
+		compatible = "generic-ohci";
+		reg = <0x0 0x8000c400 0x0 0x100>;
+		interrupts = <GIC_SPI 124 IRQ_TYPE_LEVEL_HIGH>;
+		phys = <&usb_phy PHY_TYPE_USB2>;
+		phy-names = "usb";
+		status = "okay";
+	};
+
+	usb1_ohci: usb@8000c600 {
+		compatible = "generic-ohci";
+		reg = <0x0 0x8000c600 0x0 0x100>;
+		interrupts = <GIC_SPI 122 IRQ_TYPE_LEVEL_HIGH>;
+		phys = <&usb_phy PHY_TYPE_USB2>;
+		phy-names = "usb";
+		status = "okay";
+	};
+
+	rnr_offload: runner-offload@82e50000 {
+		compatible = "brcm,bcm6856-rnr-offload", "brcm,bcm6856-natc";
+		reg = <0x0 0x82e50000 0x0 0x1000>,  /* natc */
+		      <0x0 0x82100000 0x0 0x20000>, /* qm */
+		      <0x0 0x82a00000 0x0 0x1000>,  /* fpm */
+		      <0x0 0x82e48000 0x0 0x5000>,  /* cnpl */
+		      <0x0 0x82e00000 0x0 0x5000>,  /* tcam */
+		      <0x0 0x82e20000 0x0 0x20000>, /* hash */
+		      <0x0 0x82d99000 0x0 0x1000>,  /* sbpm */
+		      <0x0 0x82d00000 0x0 0x8000>,  /* rnr_regs (Cores 0..7) */
+		      <0x0 0x82c20000 0x0 0x0e0000>; /* rnr_workers (Cores 1..7) */
+		reg-names = "natc", "qm", "fpm", "cnpl", "tcam", "hash", "sbpm", "rnr_regs", "rnr_workers";
+		status = "okay";
+	};
+
+	pon_ctrl: pon@82db2000 {
+		compatible = "brcm,bcm6856-pon";
+		reg = <0x0 0x82db2000 0x0 0x0200>,  /* wan_top (never touch +0x200) */
+		      <0x0 0x82d92000 0x0 0x2000>,  /* bbh_tx_wan */
+		      <0x0 0x82d95800 0x0 0x0400>,  /* bbh_rx_wan */
+		      <0x0 0x82db1000 0x0 0x1000>,  /* gpon_rx */
+		      <0x0 0x82db4000 0x0 0xe000>,  /* ngpon */
+		      <0x0 0x82dac000 0x0 0x4000>;  /* epon_top */
+		reg-names = "wan_top", "bbh_tx_wan", "bbh_rx_wan",
+			    "gpon_rx", "ngpon", "epon_top";
+		/*
+		 * OEM GPIO map (fh_bsp_gpio_list):
+		 *   IN_RX_LOS     = GPIO8 (input, high = loss of signal)
+		 *   OUT_GPON_POWER= GPIO9 (output; low = TX off, asserted at boot)
+		 *   IN_TX_FAULT   = GPIO4 (input)
+		 * OEM DTB "xfp_sfp" uses tx-disable-gpio = <gpio 9 ACTIVE_LOW>.
+		 * For bcm6856-pon, tx-power starts logical 0 (laser forced off).
+		 */
+		los-gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+		tx-power-gpios = <&gpio0 9 GPIO_ACTIVE_HIGH>;
+		brcm,los-pin = <8>;
+		brcm,tx-power-pin = <9>;
+		brcm,lbe-pin = <22>;
+		brcm,lbe-func = <1>;
+		brcm,lbe-active-low;
+		brcm,rogue-pin = <10>;
+		brcm,rogue-func = <2>;
+		i2c-bus = <&i2c0>;
+		/* BOSA on I2C0: 0x50 EEPROM/DDM, 0x51 vendor-specific control */
+		brcm,bob-addr = <0x51>;
+		nvmem-cells = <&epon_mac 0>, <&gpon_sn>, <&device_sn>,
+			      <&board_id>, <&bob_chiptype>, <&bob_fcsn>,
+			      <&bosa_calibration>, <&bosa_calibration_backup>;
+		nvmem-cell-names = "epon_mac", "gpon_sn", "device_sn",
+				   "board_id", "bob_chiptype", "bob_fcsn",
+				   "bosa_calibration", "bosa_calibration_backup";
+		status = "okay";
+	};
+
+	bcm6856_sys: sys@ffb20100 {
+		compatible = "brcm,bcm6856-sys";
+		interrupts = <GIC_SPI 29 IRQ_TYPE_LEVEL_HIGH>;
+		status = "okay";
+	};
+};
+
+&clocks {
+	refclk50mhz: refclk50mhz {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <50000000>;
+	};
+};
+
+&{/bus@ff800000} {
+	/*
+	 * I2C0 @ 0xff802100 (OEM: brcm,bcm63000-i2c, reg 0x60).
+	 * Pins 19 (SDA) / 20 (SCL), function 1.
+	 */
+	i2c0: i2c@2100 {
+		compatible = "brcm,brcmper-i2c";
+		reg = <0x2100 0x58>;
+		clock-frequency = <97500>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+	};
+};
+
+&{/bus@ff800000/watchdog@480} {
+	clocks = <&refclk50mhz>;
+	status = "okay";
+};
+
+&{/bus@ff800000/watchdog@4c0} {
+	clocks = <&refclk50mhz>;
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&gpio2 {
+	status = "okay";
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&hsspi {
+	status = "okay";
+
+	/*
+	 * OEM boot env still carries voiceboardid=LE9643_ZSI_IB, but this
+	 * product variant is sold as "无WiFi无语音" and the live unit has
+	 * /fhdata/FH_NO_VOICE_CHIP with no SLIC reset/CS GPIOs assigned
+	 * in /proc/driver/fh_bsp_gpio_list.  Keep the node disabled.
+	 *
+	 * On voice-equipped variants the bridge is HSSPI CS7 -> ZSI/ISI,
+	 * PCM pins GPIO45(SDIN)/46(SDOUT)/47(CLK)/75(FS) function 1,
+	 * SLIC reset GPIO24 (active low), IUDMA GIC_SPI 114.
+	 */
+	voice7: fxs@7 {
+		compatible = "brcm,bcm6856-fxs", "silabs,si32192";
+		reg = <7>;
+		spi-max-frequency = <2000000>;
+		spi-cpha;
+		brcm,no-clk-gate;
+		reset-gpios = <&gpio0 24 GPIO_ACTIVE_LOW>;
+		brcm,pcm-base = <0x0 0xff860000 0x0 0x2000>;
+		brcm,pcm-mux-base = <0x0 0x83058600 0x0 0x10>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_HIGH>;
+		brcm,tx-slot-bit = <1>;
+		brcm,rx-slot-bit = <1>;
+		status = "disabled";
+	};
+};
+
+&nand_controller {
+	brcm,wp-not-connected;
+	status = "okay";
+
+	nandcs: nand@0 {
+		compatible = "brcm,nandcs";
+		reg = <0>;
+		nand-ecc-mode = "hw";
+		nand-on-flash-bbt;
+		brcm,nand-ecc-use-strap;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "loader";
+				reg = <0x0 0x200000>;
+				read-only;
+			};
+
+			/*
+			 * OEM UBI container "image" (164 MiB):
+			 *   vol 1 metadata1, 2 metadata2, 3 bootfs1, 4 rootfs1
+			 *   5 bootfs2, 6 rootfs2, 7 felix1, 8 felix2
+			 * This tree creates "owrt" (24) and "factory" (26) for
+			 * ImmortalWrt + factory nvmem data.
+			 */
+			ubi_partition: partition@200000 {
+				label = "image";
+				reg = <0x200000 0xa400000>;
+				compatible = "linux,ubi";
+
+				volumes {
+					ubi_rootdisk: ubi-volume-owrt {
+						volname = "owrt";
+					};
+
+					ubi_factory: ubi-volume-factory {
+						volname = "factory";
+
+						nvmem-layout {
+							compatible = "fixed-layout";
+							#address-cells = <1>;
+							#size-cells = <1>;
+
+							factory_header: header@0 {
+								reg = <0x0000 0x0100>;
+							};
+
+							base_mac: mac-address@1000 {
+								compatible = "mac-base";
+								reg = <0x1000 0x0006>;
+								#nvmem-cell-cells = <1>;
+							};
+
+							epon_mac: mac-address@1010 {
+								compatible = "mac-base";
+								reg = <0x1010 0x0006>;
+								#nvmem-cell-cells = <1>;
+							};
+
+							gpon_sn: gpon-serial@1020 {
+								reg = <0x1020 0x0010>;
+							};
+
+							device_sn: device-serial@1030 {
+								reg = <0x1030 0x0020>;
+							};
+
+							board_id: board-id@1070 {
+								reg = <0x1070 0x0020>;
+							};
+
+							bob_chiptype: bob-chiptype@1130 {
+								reg = <0x1130 0x0010>;
+							};
+
+							bob_fcsn: bob-fcsn@1150 {
+								reg = <0x1150 0x0020>;
+							};
+
+							bosa_calibration: bosa-calibration@2000 {
+								reg = <0x2000 0x2000>;
+							};
+
+							bosa_calibration_backup: bosa-calibration-backup@4000 {
+								reg = <0x4000 0x2000>;
+							};
+
+							bcm_scratchpad: bcm-scratchpad@6000 {
+								reg = <0x6000 0x2000>;
+							};
+
+							bcm_license_a: bcm-license-a@8000 {
+								reg = <0x8000 0x1000>;
+							};
+
+							bcm_license_b: bcm-license-b@9000 {
+								reg = <0x9000 0x1000>;
+							};
+						};
+					};
+				};
+			};
+
+			/*
+			 * OEM UBI container "ipg" (87 MiB): vol0 "Apps",
+			 * vol1 "data" (stock /fhconf).  Attached read-write so
+			 * the volumes stay reachable; nothing auto-mounts them.
+			 */
+			partition@a600000 {
+				label = "ipg";
+				reg = <0xa600000 0x5700000>;
+				compatible = "linux,ubi";
+
+				volumes {
+					ubi_apps: ubi-volume-apps {
+						volname = "Apps";
+						volid = <0>;
+					};
+
+					ubi_data: ubi-volume-data {
+						volname = "data";
+						volid = <1>;
+					};
+				};
+			};
+
+			/*
+			 * OEM raw JFFS2 "factory" (2 MiB) holding /fhdata/factory_conf
+			 * (brmac, serial, GPON SN/password ...).
+			 */
+			partition@fd00000 {
+				label = "factory";
+				reg = <0xfd00000 0x200000>;
+				read-only;
+			};
+		};
+	};
+};
+
+/*
+ * Broadcom BCA LED controller @0xff800800.
+ *
+ * The OEM node "brcm,bca-leds-ctrl" uses identical register offsets and
+ * layout to the mainline brcm,bcm63138 leds driver ("glbl_ctrl"=0x00,
+ * "hw_en"=0x08, "flash_rate"=0x10, "brightness"=0x20, "power_led_cfg"=0x30,
+ * "hw_polarity"=0xb4, "sw_data"=0xb8, "sw_polarity"=0xbc, "par_polarity"=0xc0,
+ * "ser_polarity"=0xc4 ...).  Mainline "brcm,bcm6856.dtsi" already declares the
+ * controller as "brcm,bcm63138-leds" @0x800 span 0xdc, so use the flat
+ * led@<bit> binding (bit == OEM "bit" property of each parallel/sw LED).
+ *
+ * OEM pins: 48..59 are muxed to function 2 (per_led) by the OEM pinctrl
+ * driver; mainline has no bcmbca pinctrl driver, so xrdp_enet's
+ * "brcm,per-led-pins" property tells bcm6856_xrdp to program those pins.
+ *
+ * Bit map (OEM led_ctrl children + OEM switch0 port labels):
+ *   bit 3  pin48  port_0-led_0  switch port0 = OEM "lan3" (eth3)
+ *   bit 4  pin49  sw_led_4      "USB"     -> USB-1
+ *   bit 5  pin50  port_1-led_0  switch port1 = OEM "lan2" (eth2)
+ *   bit 7  pin52  port_2-led_0  switch port2 = OEM "lan1" (eth1)
+ *   bit 8  pin53  sw_led_8      "VOIP"
+ *   bit 9  pin54  port_3-led_0  switch port3 = disabled on HG5382A3
+ *   bit 11 pin56  sw_led_11     "LOS"
+ *   bit 12 pin57  sw_led_12     "PON"
+ *   bit 14 pin59  sw_led_14     "INTERNET" (WAN)
+ */
+&leds {
+	status = "okay";
+
+	led_lan3: led@3 {
+		reg = <3>;
+		label = "green:lan3";
+		active-low;
+	};
+
+	led_usb1: led@4 {
+		reg = <4>;
+		label = "green:usb";
+		active-low;
+	};
+
+	led_lan2: led@5 {
+		reg = <5>;
+		label = "green:lan2";
+		active-low;
+	};
+
+	led_lan1: led@7 {
+		reg = <7>;
+		label = "green:lan1";
+		active-low;
+	};
+
+	led_voip: led@8 {
+		reg = <8>;
+		label = "green:voip";
+		active-low;
+	};
+
+	led_los: led@11 {
+		reg = <11>;
+		label = "red:los";
+		active-low;
+	};
+
+	led_pon: led@12 {
+		reg = <12>;
+		label = "green:pon";
+		active-low;
+	};
+
+	led_wan: led@14 {
+		reg = <14>;
+		label = "green:wan";
+		active-low;
+	};
+};

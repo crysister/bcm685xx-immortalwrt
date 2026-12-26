@@ -88,8 +88,12 @@ static const struct bcm6856_port_def bcm6856_default_ports[] = {
 	{ "eth3", 0, 1, 3, PHY_INTERFACE_MODE_GMII,  false },
 };
 
-/* TEWA-1108V front-panel active-low LED GPIOs & reset button */
-static const unsigned int bcm6856_tewa_gpio_pins[] = {
+/*
+ * Default GPIO pins muxed to "GPIO" (func 4) when the board DT does not
+ * provide "brcm,gpio-pins".  This is the TEWA-1108V set:
+ *   LEDs 2/13/14/15/16/17, YT8821C reset 23, reset button 82.
+ */
+static const unsigned int bcm6856_default_gpio_pins[] = {
 	2, 13, 14, 15, 16, 17, BCM6856_PIN_YT8821_RST, 82,
 };
 
@@ -144,7 +148,8 @@ EXPORT_SYMBOL_GPL(bcm6856_xrdp_set_pinmux);
 
 static void bcm6856_pinmux_init(struct bcm6856_xrdp_priv *priv)
 {
-	int i;
+	u32 *pins = NULL;
+	int i, count;
 
 	if (!priv->gpio) {
 		priv->gpio = devm_ioremap(priv->dev, BCM6856_PHYS_GPIO,
@@ -169,10 +174,55 @@ static void bcm6856_pinmux_init(struct bcm6856_xrdp_priv *priv)
 	bcm6856_set_pinmux(priv, BCM6856_PIN_MDIO5_MDIO,
 			   BCM6856_PINMUX_FUNC_MDIO5);
 
-	/* GPIO 23 (YT8821C reset), LEDs, and reset button -> func 4 */
-	for (i = 0; i < ARRAY_SIZE(bcm6856_tewa_gpio_pins); i++)
-		bcm6856_set_pinmux(priv, bcm6856_tewa_gpio_pins[i],
-				   BCM6856_PINMUX_FUNC_GPIO);
+	/*
+	 * Board-specific GPIO pins (LEDs, PHY reset, reset button) -> func 4.
+	 * Optional DT property "brcm,gpio-pins" (u32 array).  When absent
+	 * fall back to the TEWA-1108V pin set.
+	 */
+	count = of_property_count_u32_elems(priv->dev->of_node, "brcm,gpio-pins");
+	if (count > 0) {
+		pins = devm_kcalloc(priv->dev, count, sizeof(*pins), GFP_KERNEL);
+		if (!pins)
+			return;
+		if (of_property_read_u32_array(priv->dev->of_node,
+					       "brcm,gpio-pins", pins,
+					       count)) {
+			devm_kfree(priv->dev, pins);
+			pins = NULL;
+			count = 0;
+		}
+	}
+	if (count > 0) {
+		for (i = 0; i < count; i++)
+			bcm6856_set_pinmux(priv, pins[i],
+					   BCM6856_PINMUX_FUNC_GPIO);
+	} else {
+		for (i = 0; i < ARRAY_SIZE(bcm6856_default_gpio_pins); i++)
+			bcm6856_set_pinmux(priv,
+					   bcm6856_default_gpio_pins[i],
+					   BCM6856_PINMUX_FUNC_GPIO);
+	}
+
+	/*
+	 * Optional DT property "brcm,per-led-pins": pins muxed to the
+	 * BCA parallel-LED function (func 2) for boards whose bootloader
+	 * does not already do it.
+	 */
+	count = of_property_count_u32_elems(priv->dev->of_node,
+					    "brcm,per-led-pins");
+	if (count > 0) {
+		pins = devm_kcalloc(priv->dev, count, sizeof(*pins), GFP_KERNEL);
+		if (!pins)
+			return;
+		if (!of_property_read_u32_array(priv->dev->of_node,
+						"brcm,per-led-pins", pins,
+						count)) {
+			for (i = 0; i < count; i++)
+				bcm6856_set_pinmux(priv, pins[i],
+						   BCM6856_PINMUX_FUNC_PER_LED);
+		}
+		devm_kfree(priv->dev, pins);
+	}
 }
 
 static bool bcm6856_yt8821_dt_has_reset_gpio(struct device_node *mdio_np)

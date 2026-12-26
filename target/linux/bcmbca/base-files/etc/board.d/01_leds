@@ -13,6 +13,15 @@ ty,tewa-1108v)
 	ucidef_set_led_netdev "lan5" "LAN5 2.5G" "green:lan5" "eth0" "link tx rx"
 	ucidef_set_led_default "power" "POWER" "green:power" "1"
 	;;
+fiberhome,hg5382a3|\
+fh,hg5382a3)
+	ucidef_set_led_default "power" "POWER" "green:power" "1"
+	ucidef_set_led_default "wan" "WAN" "green:wan" "0"
+	ucidef_set_led_default "pon" "PON" "green:pon" "0"
+	ucidef_set_led_default "los" "LOS" "red:los" "0"
+	ucidef_set_led_default "voip" "VOIP" "green:voip" "0"
+	ucidef_set_led_default "usb" "USB" "green:usb" "0"
+	;;
 esac
 
 board_config_flush
