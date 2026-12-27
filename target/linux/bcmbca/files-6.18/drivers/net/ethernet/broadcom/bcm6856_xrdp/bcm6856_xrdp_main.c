@@ -23,6 +23,7 @@
 #include <linux/firmware.h>
 #include <linux/hrtimer.h>
 #include <linux/if_vlan.h>
+#include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -96,6 +97,125 @@ static const struct bcm6856_port_def bcm6856_default_ports[] = {
 static const unsigned int bcm6856_default_gpio_pins[] = {
 	2, 13, 14, 15, 16, 17, BCM6856_PIN_YT8821_RST, 82,
 };
+
+/* ------------------------------------------------------------------
+ * Early BPCM power-on for the USB30 domain (0x0004)
+ *
+ * The mainline brcm_usb_phy driver touches the 0x8000c200 USB ctrl block
+ * at device_initcall time.  On BCM6856 the USB30 BPCM domain (device
+ * 0x0004) may still be power-gated here (cold boot or after bcm6856_sys
+ * auto-gated it), which causes a synchronous external abort on the first
+ * register access.  Run as subsys_initcall so the domain is powered
+ * before the USB PHY/controller drivers probe.
+ * ------------------------------------------------------------------ */
+#define BCM6856_BPCM_DEV_USB30			0x0004U
+#define BCM6856_BPCM_ZONE_CTRL_WORD(z)		((((u32)(z) + 4U) * 8U) & ~7U)
+#define BCM6856_BPCM_ZONE_PWR_ON_STATE		BIT(26)
+#define BCM6856_BPCM_ZONE_PWR_ON_BITS		0x1d00U
+#define BCM6856_BPCM_ZONE_PWR_CTRL_MASK		0x1f00U
+
+static int bcm6856_bpcm_early_wait(void __iomem *bpcm)
+{
+	int i;
+
+	for (i = 0; i < 2000; i++) {
+		u32 v = readl_relaxed(bpcm + BCM6856_BPCM_CTRL);
+
+		if (!(v & BIT(28)))
+			return (v & BIT(30)) ? -EIO : 0;
+		udelay(1);
+	}
+	return -ETIMEDOUT;
+}
+
+static int bcm6856_bpcm_early_read(void __iomem *bpcm, u32 dev,
+				   u32 word, u32 *out)
+{
+	u32 cfg = readl_relaxed(bpcm + BCM6856_BPCM_CFG);
+	u32 req = ((cfg >> 20) & 0x3ffU) * (dev & 0xffU);
+	int ret;
+
+	req |= 0x80000000U | (((dev >> 12) & 3U) << 20) | (word & 0xfffffffU);
+	writel_relaxed(req, bpcm + BCM6856_BPCM_CTRL);
+	ret = bcm6856_bpcm_early_wait(bpcm);
+	if (ret)
+		return ret;
+	*out = readl_relaxed(bpcm + BCM6856_BPCM_READ_DATA);
+	return 0;
+}
+
+static int bcm6856_bpcm_early_write(void __iomem *bpcm, u32 dev,
+				    u32 word, u32 value)
+{
+	u32 cfg = readl_relaxed(bpcm + BCM6856_BPCM_CFG);
+	u32 req = ((cfg >> 20) & 0x3ffU) * (dev & 0xffU);
+
+	req |= 0x81000000U | (((dev >> 12) & 3U) << 20) | (word & 0xfffffffU);
+	writel_relaxed(value, bpcm + BCM6856_BPCM_DATA);
+	writel_relaxed(req, bpcm + BCM6856_BPCM_CTRL);
+	return bcm6856_bpcm_early_wait(bpcm);
+}
+
+static int __init bcm6856_usb30_bpcm_power_on(void)
+{
+	struct device_node *np;
+	void __iomem *bpcm;
+	u32 caps = 0, val, word;
+	int z, nzones, i, ret = 0;
+
+	np = of_find_compatible_node(NULL, NULL, "brcm,bcm4908-usb-phy");
+	if (!np || !of_device_is_available(np)) {
+		of_node_put(np);
+		return 0;
+	}
+	of_node_put(np);
+
+	bpcm = ioremap(BCM6856_PHYS_BPCM, BCM6856_SIZE_BPCM);
+	if (!bpcm)
+		return 0;
+
+	if (bcm6856_bpcm_early_read(bpcm, BCM6856_BPCM_DEV_USB30, 0x01U,
+				    &caps)) {
+		ret = -EIO;
+		goto out;
+	}
+	nzones = caps & 0xffU;
+	if (nzones > 16)
+		nzones = 16;
+
+	for (z = 0; z < nzones; z++) {
+		word = BCM6856_BPCM_ZONE_CTRL_WORD(z);
+		if (bcm6856_bpcm_early_read(bpcm, BCM6856_BPCM_DEV_USB30,
+					    word, &val)) {
+			ret = -EIO;
+			break;
+		}
+		if (val & BCM6856_BPCM_ZONE_PWR_ON_STATE)
+			continue;
+		val = (val & ~BCM6856_BPCM_ZONE_PWR_CTRL_MASK) |
+		      BCM6856_BPCM_ZONE_PWR_ON_BITS;
+		if (bcm6856_bpcm_early_write(bpcm, BCM6856_BPCM_DEV_USB30,
+					     word, val)) {
+			ret = -EIO;
+			break;
+		}
+		for (i = 0; i < 100; i++) {
+			if (!bcm6856_bpcm_early_read(bpcm,
+						     BCM6856_BPCM_DEV_USB30,
+						     word, &val) &&
+			    (val & BCM6856_BPCM_ZONE_PWR_ON_STATE))
+				break;
+			udelay(50);
+		}
+	}
+
+	pr_info("bcm6856: BPCM usb30 power-on %s (%d zone%s)\n",
+		ret ? "failed" : "ok", nzones, nzones == 1 ? "" : "s");
+out:
+	iounmap(bpcm);
+	return 0;
+}
+subsys_initcall(bcm6856_usb30_bpcm_power_on);
 
 /* ------------------------------------------------------------------
  * Pinmux & optional direct GPIO 23 reset helper
