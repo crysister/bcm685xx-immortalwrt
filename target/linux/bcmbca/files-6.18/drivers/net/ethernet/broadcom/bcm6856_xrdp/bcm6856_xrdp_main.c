@@ -113,6 +113,10 @@ static const unsigned int bcm6856_default_gpio_pins[] = {
 #define BCM6856_BPCM_ZONE_PWR_ON_STATE		BIT(26)
 #define BCM6856_BPCM_ZONE_PWR_ON_BITS		0x1d00U
 #define BCM6856_BPCM_ZONE_PWR_CTRL_MASK		0x1f00U
+#define BCM6856_PHYS_USB_CTRL			0x8000c200UL
+#define BCM6856_SIZE_USB_CTRL			0x00000100UL
+#define BCM6856_USB_CTRL_SETUP			0x00U
+#define BCM6856_USB_CTRL_SETUP_OC_DISABLE	0xf0000000U
 
 static int bcm6856_bpcm_early_wait(void __iomem *bpcm)
 {
@@ -211,6 +215,42 @@ static int __init bcm6856_usb30_bpcm_power_on(void)
 
 	pr_info("bcm6856: BPCM usb30 power-on %s (%d zone%s)\n",
 		ret ? "failed" : "ok", nzones, nzones == 1 ? "" : "s");
+
+	if (!ret) {
+		void __iomem *gpio, *ctrl;
+		static const u32 usb_pwr_pins[] = { 76U, 77U, 78U, 79U };
+		u32 v;
+
+		/* OEM pinctrl: GPIO 76/77 usb0_pwr & 78/79 usb1_pwr -> func 1 */
+		gpio = ioremap(BCM6856_PHYS_GPIO, BCM6856_SIZE_GPIO);
+		if (gpio) {
+			for (i = 0; i < ARRAY_SIZE(usb_pwr_pins); i++) {
+				writel_relaxed(0, gpio + BCM6856_PINMUX_TEST);
+				writel_relaxed((usb_pwr_pins[i] & 0xfffU) |
+					       (1U << 12),
+					       gpio + BCM6856_PINMUX_DATA);
+				writel_relaxed(BCM6856_PINMUX_LOAD_CMD,
+					       gpio + BCM6856_PINMUX_CTRL);
+				(void)readl_relaxed(gpio + BCM6856_PINMUX_CTRL);
+			}
+			iounmap(gpio);
+		}
+
+		/*
+		 * HG5382A3 USB power switch/OC wiring reports false over-current
+		 * on all ports; disable per-port OC detection like the OEM USB
+		 * ctrl block does before EHCI/OHCI/xHCI probe.
+		 */
+		ctrl = ioremap(BCM6856_PHYS_USB_CTRL, BCM6856_SIZE_USB_CTRL);
+		if (ctrl) {
+			v = readl_relaxed(ctrl + BCM6856_USB_CTRL_SETUP);
+			writel_relaxed(v | BCM6856_USB_CTRL_SETUP_OC_DISABLE,
+				       ctrl + BCM6856_USB_CTRL_SETUP);
+			(void)readl_relaxed(ctrl + BCM6856_USB_CTRL_SETUP);
+			iounmap(ctrl);
+		}
+		pr_info("bcm6856: USB power pinmux + OC-disable configured\n");
+	}
 out:
 	iounmap(bpcm);
 	return 0;
