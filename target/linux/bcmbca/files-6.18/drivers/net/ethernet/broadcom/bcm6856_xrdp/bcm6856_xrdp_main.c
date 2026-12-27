@@ -3339,6 +3339,9 @@ int bcm6856_xrdp_set_tx_core(bool enable, void __iomem *c1_mem,
 		}
 		priv->tx_c1_mem = c1_mem;
 		priv->tx_c1_wakeup = c1_wakeup;
+		/* Clear all 8 queues (Q0..Q7, 0x0800..0x17ff) before host TX starts */
+		for (i = 0; i < BCM6856_TX_C1_NUM_QUEUES * 32U * 16U; i += 4U)
+			writel_relaxed(0U, (u8 __iomem *)c1_mem + 0x0800U + i);
 		memset(priv->tx_c1_prod, 0, sizeof(priv->tx_c1_prod));
 		priv->tx_c1_red_cons = 0;
 		priv->tx_doorbell_pending = 0;
