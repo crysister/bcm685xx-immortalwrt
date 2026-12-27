@@ -1,0 +1,31 @@
+# Copyright (C) 2026
+# Auto-expand the UBI rootfs_data overlay volume before mount_root opens it.
+#
+# HG5382A3 Plan-A layout (loader + 253 MiB image + 1 MiB rsvd):
+#   2024 PEB total; fixed volumes 324 PEB; UBI reserve 46 PEB
+#   => rootfs_data max 1654 PEB; keep 54 PEB free => target 1600 PEB (193.7 MiB).
+# Runs in preinit_main before 80_mount_root (hook order = file name order),
+# so the volume is not open yet and UBI_IOCRSVOL does not return EBUSY.
+expand_rootfs_data() {
+	local dev=/dev/ubi0
+	local cur avail target
+
+	[ -c "$dev" ] || return 0
+	command -v ubirsvol >/dev/null 2>&1 || return 0
+
+	cur=$(ubinfo "$dev" -N rootfs_data 2>/dev/null | awk '/^Size:/ {print $2; exit}')
+	[ -n "$cur" ] || return 0
+
+	avail=$(ubinfo -d 0 2>/dev/null | awk '/Amount of available logical eraseblocks:/ {print $2; exit}')
+	[ -n "$avail" ] || avail=1231
+
+	target=$((cur + avail - 54))
+	[ "$target" -gt 1654 ] && target=1654
+	[ "$cur" -lt "$target" ] || return 0
+
+	echo "expand_rootfs_data: resizing rootfs_data ${cur} -> ${target} LEBs"
+	ubirsvol "$dev" -N rootfs_data -S "$target" || \
+		echo "expand_rootfs_data: resize failed (continuing)"
+}
+
+boot_hook_add preinit_main expand_rootfs_data

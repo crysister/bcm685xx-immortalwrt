@@ -27,17 +27,13 @@
  *     leds-bcm63138 (see OEM "brcm,bca-leds-ctrl" reg-names/offsets)
  *   - Reset button: GPIO82 (gpio2 18), active low
  *
- * MTD layout from kernel cmdline:
- *   brcmnand.0: 2M(loader) + 164M(image)@0x200000 + 87M(ipg)@0xa600000
- *               + 2M(factory)@0xfd00000
- *   "image" carries OEM UBI volumes metadata1/2, bootfs1/2, rootfs1/2,
- *   felix1/2 (vol ids 1..8); "ipg" carries UBI Apps/data (vol ids 0/1).
- *   "factory" is a 2 MiB raw JFFS2 partition carrying /fhdata/factory_conf
- *   (brmac 9C:A6:D8:E2:2F:90, serial FHTTC1D818FA ...).
- *
- * For this tree's ImmortalWrt/U-Boot layout the firmware FIT rootfs lives in
- * the custom UBI volume "owrt" (vol id 24) and identity/calibration data in the
- * UBI "factory" volume, as on the TEWA-1108V.
+ * MTD layout (TEWA-1108V-style: loader + one 253 MiB image UBI):
+ *   brcmnand.0: 2M(loader)@0 + 253M(image)@0x200000
+ *   The OEM layout (image 164M + ipg 87M + raw factory 2M) is converted by
+ *   the migration tool: the ipg/raw-factory regions are erased so the image
+ *   UBI grows over the whole 253 MiB.  "image" holds the OEM FLD chain
+ *   (metadata1/2, bootfs1/2), the custom UBI volumes (owrt, factory) and the
+ *   fitblk/rootfs_data overlay volume.
  */
 
 /dts-v1/;
@@ -67,7 +63,7 @@
 		 * Stock cmdline used ubi.block=0,4 (rootfs1); ImmortalWrt uses
 		 * the custom UBI volume "owrt" on the same "image" partition.
 		 */
-		bootargs = "earlycon=bcm63xx_uart,mmio,0xff800640,115200n8 console=ttyS0,115200n8 ubi.mtd=image ubi.block=0,owrt rootwait";
+		bootargs = "console=ttyS0,115200n8 root=/dev/fit0 rootwait ubi.mtd=image ubi.block=0,owrt";
 	};
 
 	memory@0 {
@@ -496,10 +492,13 @@
 			#address-cells = <1>;
 			#size-cells = <1>;
 
+			/*
+			 * Writable so the migration tool can rewrite the stock
+			 * uEnv chain (PEB 5 then PEB 2); never cleared here.
+			 */
 			partition@0 {
 				label = "loader";
 				reg = <0x0 0x200000>;
-				read-only;
 			};
 
 			/*
@@ -511,7 +510,7 @@
 			 */
 			ubi_partition: partition@200000 {
 				label = "image";
-				reg = <0x200000 0xa400000>;
+				reg = <0x200000 0xfd00000>;
 				compatible = "linux,ubi";
 
 				volumes {
@@ -587,38 +586,6 @@
 				};
 			};
 
-			/*
-			 * OEM UBI container "ipg" (87 MiB): vol0 "Apps",
-			 * vol1 "data" (stock /fhconf).  Attached read-write so
-			 * the volumes stay reachable; nothing auto-mounts them.
-			 */
-			partition@a600000 {
-				label = "ipg";
-				reg = <0xa600000 0x5700000>;
-				compatible = "linux,ubi";
-
-				volumes {
-					ubi_apps: ubi-volume-apps {
-						volname = "Apps";
-						volid = <0>;
-					};
-
-					ubi_data: ubi-volume-data {
-						volname = "data";
-						volid = <1>;
-					};
-				};
-			};
-
-			/*
-			 * OEM raw JFFS2 "factory" (2 MiB) holding /fhdata/factory_conf
-			 * (brmac, serial, GPON SN/password ...).
-			 */
-			partition@fd00000 {
-				label = "factory";
-				reg = <0xfd00000 0x200000>;
-				read-only;
-			};
 		};
 	};
 };
