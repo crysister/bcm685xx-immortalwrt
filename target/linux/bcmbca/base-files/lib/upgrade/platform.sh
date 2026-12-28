@@ -27,7 +27,10 @@ platform_do_upgrade() {
 
 	case "$board" in
 	tianyi,tewa-1108v|\
-	ty,tewa-1108v|\
+	ty,tewa-1108v)
+		export CI_ROOTPART="owrt"
+		fit_do_upgrade "$1"
+		;;
 	fiberhome,hg5382a3|\
 	fh,hg5382a3)
 		fit_do_upgrade "$1"
