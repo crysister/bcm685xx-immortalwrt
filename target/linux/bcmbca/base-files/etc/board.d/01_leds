@@ -15,12 +15,24 @@ ty,tewa-1108v)
 	;;
 fiberhome,hg5382a3|\
 fh,hg5382a3)
+	# Front-panel verified mapping (hwcfg=0x7d):
+	#   LAN1 (2.5G, eth0): driven directly by RTL8221B LED0 (no SoC LED)
+	#   LAN2 = green:lan2 (bit 7, pin 52)  -> netdev eth1
+	#   LAN3 = green:lan3 (bit 5, pin 50)  -> netdev eth2
+	#   LAN4 = green:lan4 (bit 3, pin 48)  -> netdev eth3
+	#   USB1 = green:usb1 (bit 4, pin 49)
+	#   USB2 = green:usb2 (GPIO 55)
+	#   PON / LOS / WAN(INTERNET) are managed by pon-leds.uc.
 	ucidef_set_led_default "power" "POWER" "green:power" "1"
-	ucidef_set_led_default "wan" "WAN" "green:wan" "0"
+	ucidef_set_led_netdev "lan2" "LAN2" "green:lan2" "eth1" "link tx rx"
+	ucidef_set_led_netdev "lan3" "LAN3" "green:lan3" "eth2" "link tx rx"
+	ucidef_set_led_netdev "lan4" "LAN4" "green:lan4" "eth3" "link tx rx"
+	ucidef_set_led_usbport "usb1" "USB1" "green:usb1" "usb1-port1" "usb3-port1" "usb5-port1"
+	ucidef_set_led_usbport "usb2" "USB2" "green:usb2" "usb2-port1" "usb4-port1"
+	ucidef_set_led_default "wan" "INTERNET" "green:wan" "0"
 	ucidef_set_led_default "pon" "PON" "green:pon" "0"
 	ucidef_set_led_default "los" "LOS" "red:los" "0"
 	ucidef_set_led_default "voip" "VOIP" "green:voip" "0"
-	ucidef_set_led_default "usb" "USB" "green:usb" "0"
 	;;
 esac
 

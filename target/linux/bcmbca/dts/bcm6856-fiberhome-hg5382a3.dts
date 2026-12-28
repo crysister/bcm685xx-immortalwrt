@@ -142,8 +142,9 @@
 		 *    4 TX_FAULT, 8 RX_LOS, 9 GPON_POWER, 13 PHY reset,
 		 *    51 POWER LED, 55 USB2 LED, 82 reset button
 		 *   per-led-pins -> function 2 (parallel LED crossbar):
-		 *    48 LAN4, 49 USB, 50 LAN3, 52 LAN2, 53 VOIP,
-		 *    54 (port3, unused), 56 LOS, 57 PON, 59 WAN
+		 *    48 LAN4, 49 USB1, 50 LAN3, 52 LAN2, 53 VOIP,
+		 *    56 LOS, 57 PON, 59 INTERNET
+		 *   (front-panel LAN1 2.5G LED is the RTL8221B LED0 pin)
 		 * I2C0 (19/20, func1) and MDIO5 (60/61, func3) are set by the
 		 * driver unconditionally; PON LBE (22, func1) and rogue (10,
 		 * func2) are set by the bcm6856-pon driver from DT.
@@ -605,41 +606,45 @@
  * driver; mainline has no bcmbca pinctrl driver, so xrdp_enet's
  * "brcm,per-led-pins" property tells bcm6856_xrdp to program those pins.
  *
- * Bit map (OEM led_ctrl children + OEM switch0 port labels):
- *   bit 3  pin48  port_0-led_0  switch port0 = OEM "lan3" (eth3)
- *   bit 4  pin49  sw_led_4      "USB"     -> USB-1
- *   bit 5  pin50  port_1-led_0  switch port1 = OEM "lan2" (eth2)
- *   bit 7  pin52  port_2-led_0  switch port2 = OEM "lan1" (eth1)
- *   bit 8  pin53  sw_led_8      "VOIP"
- *   bit 9  pin54  port_3-led_0  switch port3 = disabled on HG5382A3
- *   bit 11 pin56  sw_led_11     "LOS"
- *   bit 12 pin57  sw_led_12     "PON"
- *   bit 14 pin59  sw_led_14     "INTERNET" (WAN)
+ * Front-panel labels verified on live HG5382A3 (hwcfg=0x7d):
+ *   bit 3  pin48  front-panel LAN4  <-> switch port 0 -> netdev eth3
+ *   bit 4  pin49  front-panel USB1  (OEM sw_led_4 label "USB")
+ *   bit 5  pin50  front-panel LAN3  <-> switch port 1 -> netdev eth2
+ *   bit 7  pin52  front-panel LAN2  <-> switch port 2 -> netdev eth1
+ *   bit 8  pin53  front-panel VOIP
+ *   bit 11 pin56  front-panel LOS (red)
+ *   bit 12 pin57  front-panel PON / register
+ *   bit 14 pin59  front-panel INTERNET (WAN, "上网灯")
+ *
+ * Front-panel LAN1 (2.5G jack, netdev eth0) LED is wired to the RTL8221B
+ * PHY LED0 pin and configured by bcm6856_xrdp RTL8221B board tuning
+ * (MMD31 0xd032/0xd040/0xd044).  Parallel LED bit 13 (pin 58) is not the
+ * front-panel LAN1 LED.
  */
 &leds {
 	status = "okay";
 
-	led_lan3: led@3 {
+	led_lan4: led@3 {
 		reg = <3>;
-		label = "green:lan3";
+		label = "green:lan4";
 		active-low;
 	};
 
 	led_usb1: led@4 {
 		reg = <4>;
-		label = "green:usb";
+		label = "green:usb1";
 		active-low;
 	};
 
-	led_lan2: led@5 {
+	led_lan3: led@5 {
 		reg = <5>;
-		label = "green:lan2";
+		label = "green:lan3";
 		active-low;
 	};
 
-	led_lan1: led@7 {
+	led_lan2: led@7 {
 		reg = <7>;
-		label = "green:lan1";
+		label = "green:lan2";
 		active-low;
 	};
 

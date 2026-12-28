@@ -775,6 +775,21 @@ static int bcm6856_rtl8221b_apply_board_tuning(struct phy_device *phydev)
 	(void)phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL8221B_VND2_PHYCR1,
 			     RTL8221B_VND2_PHYCR1_PHYAD0_EN, 0);
 
+	/*
+	 * FiberHome HG5382A3: front-panel LAN1 (2.5G) LED is driven directly by
+	 * the RTL8221B LED0 pin.  The stock LED0 speed mask (0xd032) is 10M-only
+	 * (0x0003), leaving LAN1 dark on 1G/2.5G links.  Program LED0 for
+	 * 10M/100M/1G/2.5G (incl. 2.5G-lite) link + traffic blink (Mode A,
+	 * LCR6.0=1, LCR6.5=0), enable LED0 (LCR7.4) and active-low polarity
+	 * (LCR7.0=0).  Harmless on boards that do not use LED0.
+	 */
+	ret = phy_write_mmd(phydev, MDIO_MMD_VEND2, 0xd032U, 0x00a7U);
+	if (ret < 0)
+		goto out;
+	(void)phy_modify_mmd(phydev, MDIO_MMD_VEND2, 0xd040U, BIT(5), BIT(0));
+	(void)phy_modify_mmd(phydev, MDIO_MMD_VEND2, 0xd044U,
+			     BIT(4) | BIT(0), BIT(4));
+
 	phydev->rate_matching = RATE_MATCH_NONE;
 
 out:
