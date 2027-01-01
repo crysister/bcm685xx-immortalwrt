@@ -18,6 +18,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/phy.h>
+#include <linux/version.h>
 
 #include "bcm6856_xrdp.h"
 
@@ -675,7 +676,7 @@ static int bcm6856_yt8821_apply_tuning_unlocked(struct phy_device *phydev)
 					 val & ~YT8821_SLEEP_SW_BIT);
 }
 
-static int bcm6856_yt8821_phy_fixup(struct phy_device *phydev)
+static int __maybe_unused bcm6856_yt8821_phy_fixup(struct phy_device *phydev)
 {
 	int ret;
 
@@ -854,13 +855,23 @@ int bcm6856_ext_phy_apply_board_tuning(struct phy_device *phydev)
 	return 0;
 }
 
-int bcm6856_yt8821_register_fixup(void)
+int __init bcm6856_yt8821_register_fixup(void)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+#ifndef MODULE
+	phy_register_fixup_for_uid(BCM6856_YT8821_PHY_ID, 0xffffffffU,
+				   bcm6856_yt8821_phy_fixup);
+#endif
+	return 0;
+#else
 	return phy_register_fixup_for_uid(BCM6856_YT8821_PHY_ID, 0xffffffffU,
 					  bcm6856_yt8821_phy_fixup);
+#endif
 }
 
 void bcm6856_yt8821_unregister_fixup(void)
 {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
 	phy_unregister_fixup_for_uid(BCM6856_YT8821_PHY_ID, 0xffffffffU);
+#endif
 }

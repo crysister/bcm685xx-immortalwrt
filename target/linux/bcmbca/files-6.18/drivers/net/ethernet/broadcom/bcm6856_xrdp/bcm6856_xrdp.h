@@ -14,6 +14,7 @@
 #include <linux/debugfs.h>
 #include <linux/etherdevice.h>
 #include <linux/hrtimer.h>
+#include <linux/init.h>
 #include <linux/io.h>
 #include <linux/kobject.h>
 #include <linux/mdio.h>
@@ -853,7 +854,7 @@ int bcm6856_sgmii_read(struct bcm6856_xrdp_priv *priv, u16 reg);
 int bcm6856_sgmii_write(struct bcm6856_xrdp_priv *priv, u16 reg, u16 val);
 int bcm6856_sgmii_init(struct bcm6856_xrdp_priv *priv);
 int bcm6856_sgmii_set_speed(struct bcm6856_xrdp_priv *priv, int speed);
-int bcm6856_yt8821_register_fixup(void);
+int __init bcm6856_yt8821_register_fixup(void);
 void bcm6856_yt8821_unregister_fixup(void);
 int bcm6856_yt8821_apply_board_tuning(struct phy_device *phydev);
 int bcm6856_ext_phy_apply_board_tuning(struct phy_device *phydev);
