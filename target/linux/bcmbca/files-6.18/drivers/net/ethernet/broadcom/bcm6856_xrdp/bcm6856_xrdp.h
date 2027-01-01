@@ -260,6 +260,9 @@
 #define BCM6856_BBH_RX_RXRSTRST		0x0068U
 #define BCM6856_BBH_RX_NONETH		0x0074U
 #define BCM6856_BBH_RX_CLK_GATE		0x0078U
+#define BCM6856_BBH_RX_CLK_BYPASS	BIT(0)
+#define BCM6856_BBH_RX_CLK_TIMER	GENMASK(15, 8)
+#define BCM6856_BBH_RX_CLK_KEEP_ALIVE	BIT(16)
 #define BCM6856_BBH_RX_PM_INPKT		0x0100U
 #define BCM6856_BBH_RX_PM_THIRDFLOW	0x0104U
 #define BCM6856_BBH_RX_PM_SOPASOP	0x0108U
@@ -593,6 +596,8 @@ struct bcm6856_port {
 	bool is_2p5g;
 	bool is_pon;
 	bool opened;
+	struct hrtimer tewa_retry;
+	u8 tewa_retries;
 	int link;
 	int speed;
 	int duplex;
@@ -675,6 +680,8 @@ struct bcm6856_xrdp_priv {
 	u32 fp_dispatch_mask;		/* Core 0 hardware inter-core tap bitmask */
 	bool tx_pktgen_quiesced;	/* Host TX paused while Core 7 runs pktgen */
 	bool tx_core1_active;		/* Core 1 dedicated 8-queue TX + CNPL QoS */
+	bool tewa_c1_split;		/* tx_lock: isolate LAN from EPON head-of-line blocking */
+	u32 tewa_data_slot;
 	void __iomem *tx_c1_mem;
 	void __iomem *tx_c1_wakeup;
 	u32 tx_c1_prod[BCM6856_TX_C1_NUM_QUEUES];
